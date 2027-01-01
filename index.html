@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="google" content="notranslate">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Röntgen kutusu 3</title>
+<title>Röntgen kutusu 4</title>
 <style>
 html,body{margin:0;height:100%;background:#000;overflow:hidden;font:15px system-ui,sans-serif;color:#fff}
 video,canvas{position:fixed;inset:0;width:100%;height:100%}
@@ -17,118 +17,129 @@ button{position:fixed;top:45%;left:50%;transform:translateX(-50%);padding:12px 2
 <video id="v" playsinline muted autoplay></video>
 <canvas id="c"></canvas>
 <button id="start">Kamerayı başlat</button>
-<div id="info">Sürüm 3: silmek için kutunun içinde 3 kez dokundur.</div>
+<div id="info">Sürüm 4: silmek için kutunun içinde çift dokundur.</div>
 <script type="module">
-const $=id=>document.getElementById(id),v=$('v'),c=$('c'),g=c.getContext('2d'),TAU=Math.PI*2;
+const $=id=>document.getElementById(id),v=$('v'),c=$('c'),g=c.getContext('2d');
 const chains=[[0,1,2,3,4],[0,5,6,7,8],[0,9,10,11,12],[0,13,14,15,16],[0,17,18,19,20]];
-let handModel,poseModel,hands={landmarks:[],handedness:[]},heads=[],boxes=[],drag={},taps={},last=0,turn=0;
+let handModel,poseModel,hands={landmarks:[],handedness:[]},heads=[],boxes=[],drag={},tap=null,last=0,turn=0;
 
-// ---- 3 boyutlu kafatası (x: sağ, y: aşağı, z: öne) ----
-const dots=[],lines=[];
-const socket=(x,y)=>((Math.abs(x)-.38)/.28)**2+((y-.02)/.23)**2<1;
-for(let i=1;i<30;i++){
- const a=i/30*Math.PI,n=Math.round(56*Math.sin(a))+4;
- for(let j=0;j<n;j++){
-  const b=j/n*TAU+i*.13;
-  const x=.96*Math.sin(a)*Math.sin(b),y=-.25-1.02*Math.cos(a),z=-.1+1.13*Math.sin(a)*Math.cos(b);
-  if((z>.35&&(socket(x,y)||y>.55))||y>.6)continue;
-  dots.push([x,y,z,x/.92,(y+.25)/1.04,(z+.1)/1.28]);
+// ---- Kafatası şekli ----
+const H=Math.hypot,mn=Math.min,mx=Math.max;
+const ell=(x,y,z,a,b,d)=>(H(x/a,y/b,z/d)-1)*mn(a,b,d);
+const cap=(x,y,z,a,b,r)=>{const dx=b[0]-a[0],dy=b[1]-a[1],dz=b[2]-a[2],t=mx(0,mn(1,((x-a[0])*dx+(y-a[1])*dy+(z-a[2])*dz)/(dx*dx+dy*dy+dz*dz)));return H(x-a[0]-dx*t,y-a[1]-dy*t,z-a[2]-dz*t)-r};
+const join=(a,b,k=.1)=>{const h=mx(k-Math.abs(a-b),0)/k;return mn(a,b)-h*h*k/4};
+function sdf(x,y,z){
+ const s=Math.abs(x);
+ let d=mx(ell(x,y+.38,z+.15,.92,.92,1.12),y-.45);
+ d=join(d,ell(x,y-.12,z-.45,.7,.52,.52),.15);
+ d=join(d,ell(x,y-.52,z-.6,.45,.34,.42));
+ d=join(d,ell(s-.64,y-.24,z-.6,.2,.15,.26));
+ d=join(d,cap(s,y,z,[.12,-.22,.96],[.66,-.18,.72],.09));
+ d=join(d,cap(s,y,z,[.78,.22,.5],[.88,.14,-.15],.065),.05);
+ d=mx(d,-ell(s-1.05,y+.05,z-.4,.24,.42,.42));
+ d=mx(d,-ell(s-.36,y-.04,z-1,.27,.22,.55));
+ d=mx(d,-mn(ell(s-.07,y-.42,z-1.02,.1,.15,.4),ell(x,y-.28,z-1.02,.08,.17,.35)));
+ let j=cap(s,y,z,[.76,.18,-.02],[.68,.92,.08],.1);
+ j=join(j,cap(s,y,z,[.68,.92,.08],[.46,1.2,.55],.11));
+ j=join(j,cap(s,y,z,[.46,1.2,.55],[0,1.27,.94],.13));
+ return mn(d,j);
+}
+const V=[],N=[],E=[],T=[];
+(function build(){
+ const S=.075,o=[-1.14,-1.42,-1.4],n=[32,40,36],val=[],id=new Map(),seen=new Set();
+ const key=(i,j,k)=>i+n[0]*(j+n[1]*k);
+ for(let k=0;k<n[2];k++)for(let j=0;j<n[1];j++)for(let i=0;i<n[0];i++)val[key(i,j,k)]=sdf(o[0]+i*S,o[1]+j*S,o[2]+k*S);
+ const vert=(i,j,k)=>{
+  const K=key(i,j,k);if(id.has(K))return id.get(K);
+  const p=[0,0,0];let m=0;
+  for(let a=0;a<8;a++)for(const bit of[1,2,4]){
+   if(a&bit)continue;const b=a|bit;
+   const q=[a&1,a>>1&1,a>>2&1],r=[b&1,b>>1&1,b>>2&1];
+   const A=val[key(i+q[0],j+q[1],k+q[2])],B=val[key(i+r[0],j+r[1],k+r[2])];
+   if(A<0===B<0)continue;const t=A/(A-B);m++;
+   for(let u=0;u<3;u++)p[u]+=q[u]+(r[u]-q[u])*t;
+  }
+  const P=[i,j,k].map((w,u)=>o[u]+(w+p[u]/m)*S),e=.02;
+  const G=[0,1,2].map(u=>{const a=[...P],b=[...P];a[u]+=e;b[u]-=e;return sdf(...a)-sdf(...b)}),l=H(...G)||1;
+  id.set(K,V.length);N.push(G.map(w=>w/l));V.push(P);return V.length-1;
+ };
+ const edge=(a,b)=>{const K=a<b?a+'_'+b:b+'_'+a;if(!seen.has(K)){seen.add(K);E.push([a,b])}};
+ for(let k=1;k<n[2]-1;k++)for(let j=1;j<n[1]-1;j++)for(let i=1;i<n[0]-1;i++)for(let u=0;u<3;u++){
+  const q=[i,j,k];q[u]++;
+  if(val[key(i,j,k)]<0===val[key(...q)]<0)continue;
+  const a=(u+1)%3,b=(u+2)%3;
+  const Q=[[1,1],[0,1],[0,0],[1,0]].map(([s,t])=>{const w=[i,j,k];w[a]-=s;w[b]-=t;return vert(...w)});
+  for(let m=0;m<4;m++)edge(Q[m],Q[(m+1)%4]);
+  edge(Q[0],Q[2]);
  }
-}
-const ring=(cx,cy,cz,rx,ry,curve=0)=>Array.from({length:21},(_,i)=>{const a=i/20*TAU,x=cx+rx*Math.cos(a);return[x,cy+ry*Math.sin(a),cz-curve*(x-cx)**2]});
-for(const s of[-1,1]){
- lines.push(ring(.38*s,.02,.97,.28,.23,.7),ring(.37*s,.03,.82,.19,.16,.5));
- lines.push([[.66*s,.12,.8],[.86*s,.28,.45],[.93*s,.22,0],[.9*s,.12,-.2]]);
- lines.push([[.64*s,.22,.78],[.55*s,.45,.8],[.42*s,.68,.85]]);
- lines.push([[.9*s,.15,-.08],[.8*s,.62,-.04],[.68*s,.98,.15],[.46*s,1.2,.55],[.2*s,1.34,.85],[0,1.36,.9]]);
- lines.push([[.8*s,.2,.15],[.64*s,.65,.35],[.56*s,.98,.5]]);
- lines.push(ring(.92*s,.15,-.15,.02,.1));
-}
-lines.push([[0,.15,1.05],[-.15,.45,1.02],[-.04,.5,1],[0,.45,1.01],[.04,.5,1],[.15,.45,1.02],[0,.15,1.05]]);
-const arc=(y,k=1)=>Array.from({length:17},(_,i)=>{const x=(i-8)/8*.52*k;return[x,y,.98-1.2*x*x]});
-for(const y of[.7,.86,.9,1.06])lines.push(arc(y));
-for(let i=1;i<16;i++){lines.push([arc(.7)[i],arc(.86)[i]]);lines.push([arc(.9)[i],arc(1.06)[i]])}
-for(let t=0;t<=1;t+=.25)for(const p of arc(1.08+t*.24,1-t*.5))dots.push([...p,p[0],.3,.8]);
-const suture=f=>Array.from({length:25},(_,i)=>{const a=-1.45+i/24*2.9,[z,k]=f(a);return[.97*Math.sin(a)*k+(i%2)*.025,-.25-1.03*Math.cos(a)*k,z]});
-lines.push(suture(()=>[.25,.95]),suture(()=>[-.75,.8]));
-lines.push(Array.from({length:25},(_,i)=>{const a=-.75+i/24*2.2;return[(i%2)*.03,-.25-1.03*Math.cos(a),-.1-1.13*Math.sin(a)]}));
-for(let i=0;i<5;i++)lines.push(Array.from({length:17},(_,j)=>{const a=j/16*TAU;return[.25*Math.cos(a),.75+i*.2+.03*Math.sin(a),-.4+.22*Math.sin(a)]}));
-
+ for(const[top,bot]of[[.76,.94],[.96,1.14]])for(let i=-6;i<6;i++){
+  const pt=(a,y)=>[.43*Math.sin(a),y,.6+.45*Math.cos(a)],a=i*.16+.012,b=a+.136;
+  T.push([pt(a,top),pt(b,top),pt(b,bot-.03),pt((a+b)/2,bot),pt(a,bot-.03),pt(a,top)]);
+ }
+})();
 function skull(h){
  const cy=Math.cos(h.yaw),sy=Math.sin(h.yaw),cr=Math.cos(h.roll),sr=Math.sin(h.roll);
  const P=([x,y,z])=>{const X=x*cy+z*sy,Z=z*cy-x*sy,f=5/(5-Z);return[h.x+(X*cr-y*sr)*h.r*f,h.y+(X*sr+y*cr)*h.r*f,Z]};
+ const p=V.map(P);
+ const lit=N.map(q=>{const z=q[2]*cy-q[0]*sy;return(.14+.86*(1-Math.abs(z))**1.4)*(z<0?.45:1)});
+ const paths=Array.from({length:5},()=>new Path2D());
+ for(const[a,b]of E){const k=mn(4,(lit[a]+lit[b])*2.5|0);paths[k].moveTo(p[a][0],p[a][1]);paths[k].lineTo(p[b][0],p[b][1])}
  g.save();g.globalCompositeOperation='lighter';
- const s=Math.max(1.5,h.r*.035);
- for(const d of dots){
-  const p=P(d),nz=(d[5]*cy-d[3]*sy)/Math.hypot(d[3],d[4],d[5]);
-  g.fillStyle=`rgba(190,175,255,${.12+.75*(1-Math.abs(nz))**1.5})`;
-  g.fillRect(p[0],p[1],s,s);
- }
- for(const l of lines){
-  const q=l.map(P),front=q.reduce((a,p)=>a+p[2],0)/q.length>0;
-  g.beginPath();q.forEach((p,i)=>i?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]));
-  glow(front?1.5:.6,front?1:.4);
- }
+ g.strokeStyle='rgba(255,255,255,.12)';g.lineWidth=4;g.stroke(paths[4]);g.stroke(paths[3]);
+ g.lineWidth=.7;
+ paths.forEach((q,i)=>{g.strokeStyle=`rgba(255,255,255,${[.1,.2,.38,.6,.9][i]})`;g.stroke(q)});
+ for(const t of T){const q=t.map(P);if(q[0][2]<.3)continue;g.beginPath();q.forEach((a,i)=>i?g.lineTo(a[0],a[1]):g.moveTo(a[0],a[1]));glow(1)}
  g.restore();
 }
-function glow(w,a=1){
- g.strokeStyle=`rgba(150,120,255,${.25*a})`;g.lineWidth=w*3.5;g.stroke();
- g.strokeStyle=`rgba(240,235,255,${.85*a})`;g.lineWidth=w;g.stroke();
+function glow(w){
+ g.strokeStyle='rgba(255,255,255,.18)';g.lineWidth=w*3.5;g.stroke();
+ g.strokeStyle='rgba(255,255,255,.85)';g.lineWidth=w;g.stroke();
 }
 // ---- El kemikleri ----
 function bone(a,b,w){
- const L=Math.hypot(b.x-a.x,b.y-a.y),s=L*.08,e=L*.92;
+ const L=H(b.x-a.x,b.y-a.y),s=L*.08,e=L*.92;
  g.save();g.translate(a.x,a.y);g.rotate(Math.atan2(b.y-a.y,b.x-a.x));
  g.beginPath();g.moveTo(s,-w);
- g.bezierCurveTo(L*.25,-w*1.1,L*.25,-w*.4,L*.5,-w*.4);
- g.bezierCurveTo(L*.75,-w*.4,L*.75,-w,e,-w*.85);
- g.quadraticCurveTo(e+w*.8,-w*.4,e,0);g.quadraticCurveTo(e+w*.8,w*.4,e,w*.85);
- g.bezierCurveTo(L*.75,w,L*.75,w*.4,L*.5,w*.4);
- g.bezierCurveTo(L*.25,w*.4,L*.25,w*1.1,s,w);
- g.quadraticCurveTo(s-w,0,s,-w);
- const f=g.createLinearGradient(0,-w,0,w);
- f.addColorStop(0,'rgba(235,230,255,.85)');f.addColorStop(.5,'rgba(110,90,180,.4)');f.addColorStop(1,'rgba(235,230,255,.85)');
- g.fillStyle=f;g.fill();glow(.8);
- g.beginPath();g.moveTo(L*.2,0);g.lineTo(L*.8,0);glow(.5,.5);g.restore();
+ g.bezierCurveTo(L*.3,-w,L*.25,-w*.4,L*.5,-w*.4);g.bezierCurveTo(L*.75,-w*.4,L*.7,-w,e,-w*.85);
+ g.quadraticCurveTo(e+w*.8,0,e,w*.85);g.bezierCurveTo(L*.7,w,L*.75,w*.4,L*.5,w*.4);
+ g.bezierCurveTo(L*.25,w*.4,L*.3,w,s,w);g.quadraticCurveTo(s-w,0,s,-w);
+ g.fillStyle='rgba(255,255,255,.22)';g.fill();glow(1);g.restore();
 }
-const mix=(a,b,t)=>({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t});
 function handBones(p){
  const w=dist(p[0],p[9])*.11;
  chains.forEach((ch,f)=>{
-  const base=mix(p[0],p[ch[1]],f?.22:.15);
+  const t=f?.22:.15,base={x:p[0].x+(p[ch[1]].x-p[0].x)*t,y:p[0].y+(p[ch[1]].y-p[0].y)*t};
   bone(base,p[ch[1]],w*.9);
   for(let i=2;i<ch.length;i++)bone(p[ch[i-1]],p[ch[i]],w*(1.15-i*.15));
-  for(const t of[.07,.16]){const q=mix(p[0],p[ch[1]],t);g.beginPath();g.ellipse(q.x,q.y,w*.6,w*.45,f,0,TAU);g.fillStyle='rgba(180,165,240,.5)';g.fill();glow(.7)}
  });
 }
 // ---- Takip ----
-const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+const dist=(a,b)=>H(a.x-b.x,a.y-b.y);
 function map(p){
- const k=Math.max(c.width/v.videoWidth,c.height/v.videoHeight),w=v.videoWidth*k,h=v.videoHeight*k;
+ const k=mx(c.width/v.videoWidth,c.height/v.videoHeight),w=v.videoWidth*k,h=v.videoHeight*k;
  return{x:(c.width-w)/2+(1-p.x)*w,y:(c.height-h)/2+p.y*h};
 }
 function trackHeads(res){
  heads=res.landmarks.map((lm,i)=>{
   const W=res.worldLandmarks[i],l=map(lm[7]),r=map(lm[8]);
-  const pair=[[7,8],[11,12]].map(([a,b])=>({m:Math.hypot(W[a].x-W[b].x,W[a].y-W[b].y),px:dist(map(lm[a]),map(lm[b]))})).sort((a,b)=>b.m-a.m)[0];
-  let yaw=Math.atan2(W[8].z-W[7].z,W[7].x-W[8].x);
+  const pair=[[7,8],[11,12]].map(([a,b])=>({m:H(W[a].x-W[b].x,W[a].y-W[b].y),px:dist(map(lm[a]),map(lm[b]))})).sort((a,b)=>b.m-a.m)[0];
+  const yaw=Math.atan2(W[8].z-W[7].z,W[7].x-W[8].x);
   const h={x:(l.x+r.x)/2,y:(l.y+r.y)/2,r:.085*pair.px/(pair.m||1),yaw,roll:0};
-  const ex=r.x-l.x;if(Math.abs(ex)>5)h.roll=Math.atan((r.y-l.y)/ex)*Math.abs(Math.cos(yaw));
+  if(Math.abs(r.x-l.x)>5)h.roll=Math.atan((r.y-l.y)/(r.x-l.x))*Math.abs(Math.cos(yaw));
   const o=heads[i];
   if(o){for(const k of['x','y','r','roll'])h[k]=o[k]+(h[k]-o[k])*.6;h.yaw=o.yaw+Math.atan2(Math.sin(yaw-o.yaw),Math.cos(yaw-o.yaw))*.5}
   return h;
  });
 }
-const inside=(p,b)=>p.x>Math.min(b.x1,b.x2)&&p.x<Math.max(b.x1,b.x2)&&p.y>Math.min(b.y1,b.y2)&&p.y<Math.max(b.y1,b.y2);
+const inside=(x,y,b)=>x>mn(b.x1,b.x2)&&x<mx(b.x1,b.x2)&&y>mn(b.y1,b.y2)&&y<mx(b.y1,b.y2);
 function finish(id){
  const b=drag[id],now=performance.now();delete drag[id];
- if(Math.abs(b.x2-b.x1)>40&&Math.abs(b.y2-b.y1)>40){boxes.push(b);delete taps[id];return}
+ if(Math.abs(b.x2-b.x1)>40&&Math.abs(b.y2-b.y1)>40){boxes.push(b);tap=null;return}
  if(now-b.t>600)return;
- const p={x:b.x1,y:b.y1},i=boxes.findLastIndex(q=>inside(p,q));
+ const i=boxes.findLastIndex(q=>inside(b.x1,b.y1,q));
  if(i<0)return;
- const t=taps[id],n=t&&t.box===boxes[i]&&now-t.time<1200?t.n+1:1;
- if(n>=3){boxes.splice(i,1);delete taps[id]}
- else taps[id]={box:boxes[i],n,time:now,...p};
+ if(tap&&tap.box===boxes[i]&&now-tap.time<1000){boxes.splice(i,1);tap=null}
+ else tap={box:boxes[i],time:now};
 }
 function pinch(){
  const seen={};
@@ -136,7 +147,7 @@ function pinch(){
   const p=h.map(map),id=hands.handedness[i][0].categoryName;seen[id]=true;
   const r=dist(p[4],p[8])/(dist(p[0],p[9])||1),x=(p[4].x+p[8].x)/2,y=(p[4].y+p[8].y)/2;
   if(!drag[id]){if(r<.28)drag[id]={x1:x,y1:y,x2:x,y2:y,t:performance.now()}}
-  else if(r>.45)finish(id);
+  else if(r>.4)finish(id);
   else{drag[id].x2=x;drag[id].y2=y}
  });
  for(const id in drag)if(!seen[id])finish(id);
@@ -148,21 +159,19 @@ function draw(){
  const all=[...boxes,...Object.values(drag)];
  if(!all.length)return;
  g.save();g.beginPath();
- for(const b of all)g.rect(Math.min(b.x1,b.x2),Math.min(b.y1,b.y2),Math.abs(b.x2-b.x1),Math.abs(b.y2-b.y1));
+ for(const b of all)g.rect(mn(b.x1,b.x2),mn(b.y1,b.y2),Math.abs(b.x2-b.x1),Math.abs(b.y2-b.y1));
  g.clip();
- g.fillStyle='rgba(30,12,70,.45)';g.fillRect(0,0,c.width,c.height);
+ g.fillStyle='rgba(0,0,0,.6)';g.fillRect(0,0,c.width,c.height);
  heads.forEach(skull);ps.forEach(handBones);
  g.restore();
  g.strokeStyle='#fff';g.lineWidth=2;
  for(const b of all)g.strokeRect(b.x1,b.y1,b.x2-b.x1,b.y2-b.y1);
- g.fillStyle='#ffd400';g.font='bold 22px sans-serif';
- for(const t of Object.values(taps))if(performance.now()-t.time<1200&&boxes.includes(t.box))g.fillText(t.n+'/3',t.x,t.y-20);
 }
 function loop(t){
  if(c.width!==innerWidth||c.height!==innerHeight){c.width=innerWidth;c.height=innerHeight}
  if(v.readyState>1&&t-last>40){
   last=t;
-  if(turn++%2)trackHeads(poseModel.detectForVideo(v,performance.now()));
+  if(turn++%3===2)trackHeads(poseModel.detectForVideo(v,performance.now()));
   else{hands=handModel.detectForVideo(v,performance.now());pinch()}
   draw();
  }
