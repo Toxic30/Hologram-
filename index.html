@@ -4,14 +4,12 @@
 <meta charset="utf-8">
 <meta name="google" content="notranslate">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Röntgen kutusu</title>
+<title>Röntgen kutusu 3</title>
 <style>
 html,body{margin:0;height:100%;background:#000;overflow:hidden;font:15px system-ui,sans-serif;color:#fff}
 video,canvas{position:fixed;inset:0;width:100%;height:100%}
 video{object-fit:cover;transform:scaleX(-1)}
-button{position:fixed;padding:12px 22px;border:1px solid #fff;border-radius:24px;background:#000a;color:#fff;font-size:16px}
-#start{top:45%;left:50%;transform:translateX(-50%)}
-#clear{top:12px;right:12px}
+button{position:fixed;top:45%;left:50%;transform:translateX(-50%);padding:12px 22px;border:1px solid #fff;border-radius:24px;background:#000a;color:#fff;font-size:16px}
 #info{position:fixed;bottom:10px;width:100%;text-align:center;text-shadow:0 1px 3px #000}
 </style>
 </head>
@@ -19,94 +17,152 @@ button{position:fixed;padding:12px 22px;border:1px solid #fff;border-radius:24px
 <video id="v" playsinline muted autoplay></video>
 <canvas id="c"></canvas>
 <button id="start">Kamerayı başlat</button>
-<button id="clear">Temizle</button>
-<div id="info">Sürüm 2: kutu çiz, içine gir.</div>
+<div id="info">Sürüm 3: silmek için kutunun içinde 3 kez dokundur.</div>
 <script type="module">
-const $=id=>document.getElementById(id), v=$('v'), c=$('c'), g=c.getContext('2d');
+const $=id=>document.getElementById(id),v=$('v'),c=$('c'),g=c.getContext('2d'),TAU=Math.PI*2;
 const chains=[[0,1,2,3,4],[0,5,6,7,8],[0,9,10,11,12],[0,13,14,15,16],[0,17,18,19,20]];
-const list=s=>s.split(' ').map(Number);
-const oval=list('10 338 297 332 284 251 389 356 454 323 361 288 397 365 379 378 400 377 152 148 176 149 150 136 172 58 132 93 234 127 162 21 54 103 67 109');
-const eyes=[list('70 105 107 189 232 230 228 35'),list('300 334 336 413 452 450 448 265')];
-const nose=list('5 49 64 2 294 279');
-const cheeks=[list('35 117 123 147 187'),list('265 346 352 376 411'),list('132 172 150 148 152 377 379 397 361')];
-const teeth=[[list('40 39 37 0 267 269 270'),list('80 81 82 13 312 311 310')],[list('91 181 84 17 314 405 321'),list('88 178 87 14 317 402 318')]];
-let handModel,faceModel,hands={landmarks:[],handedness:[]},faces=[],boxes=[],drag={},last=0,turn=0;
-$('clear').onclick=()=>{boxes=[];drag={}};
+let handModel,poseModel,hands={landmarks:[],handedness:[]},heads=[],boxes=[],drag={},taps={},last=0,turn=0;
+
+// ---- 3 boyutlu kafatası (x: sağ, y: aşağı, z: öne) ----
+const dots=[],lines=[];
+const socket=(x,y)=>((Math.abs(x)-.38)/.28)**2+((y-.02)/.23)**2<1;
+for(let i=1;i<30;i++){
+ const a=i/30*Math.PI,n=Math.round(56*Math.sin(a))+4;
+ for(let j=0;j<n;j++){
+  const b=j/n*TAU+i*.13;
+  const x=.96*Math.sin(a)*Math.sin(b),y=-.25-1.02*Math.cos(a),z=-.1+1.13*Math.sin(a)*Math.cos(b);
+  if((z>.35&&(socket(x,y)||y>.55))||y>.6)continue;
+  dots.push([x,y,z,x/.92,(y+.25)/1.04,(z+.1)/1.28]);
+ }
+}
+const ring=(cx,cy,cz,rx,ry,curve=0)=>Array.from({length:21},(_,i)=>{const a=i/20*TAU,x=cx+rx*Math.cos(a);return[x,cy+ry*Math.sin(a),cz-curve*(x-cx)**2]});
+for(const s of[-1,1]){
+ lines.push(ring(.38*s,.02,.97,.28,.23,.7),ring(.37*s,.03,.82,.19,.16,.5));
+ lines.push([[.66*s,.12,.8],[.86*s,.28,.45],[.93*s,.22,0],[.9*s,.12,-.2]]);
+ lines.push([[.64*s,.22,.78],[.55*s,.45,.8],[.42*s,.68,.85]]);
+ lines.push([[.9*s,.15,-.08],[.8*s,.62,-.04],[.68*s,.98,.15],[.46*s,1.2,.55],[.2*s,1.34,.85],[0,1.36,.9]]);
+ lines.push([[.8*s,.2,.15],[.64*s,.65,.35],[.56*s,.98,.5]]);
+ lines.push(ring(.92*s,.15,-.15,.02,.1));
+}
+lines.push([[0,.15,1.05],[-.15,.45,1.02],[-.04,.5,1],[0,.45,1.01],[.04,.5,1],[.15,.45,1.02],[0,.15,1.05]]);
+const arc=(y,k=1)=>Array.from({length:17},(_,i)=>{const x=(i-8)/8*.52*k;return[x,y,.98-1.2*x*x]});
+for(const y of[.7,.86,.9,1.06])lines.push(arc(y));
+for(let i=1;i<16;i++){lines.push([arc(.7)[i],arc(.86)[i]]);lines.push([arc(.9)[i],arc(1.06)[i]])}
+for(let t=0;t<=1;t+=.25)for(const p of arc(1.08+t*.24,1-t*.5))dots.push([...p,p[0],.3,.8]);
+const suture=f=>Array.from({length:25},(_,i)=>{const a=-1.45+i/24*2.9,[z,k]=f(a);return[.97*Math.sin(a)*k+(i%2)*.025,-.25-1.03*Math.cos(a)*k,z]});
+lines.push(suture(()=>[.25,.95]),suture(()=>[-.75,.8]));
+lines.push(Array.from({length:25},(_,i)=>{const a=-.75+i/24*2.2;return[(i%2)*.03,-.25-1.03*Math.cos(a),-.1-1.13*Math.sin(a)]}));
+for(let i=0;i<5;i++)lines.push(Array.from({length:17},(_,j)=>{const a=j/16*TAU;return[.25*Math.cos(a),.75+i*.2+.03*Math.sin(a),-.4+.22*Math.sin(a)]}));
+
+function skull(h){
+ const cy=Math.cos(h.yaw),sy=Math.sin(h.yaw),cr=Math.cos(h.roll),sr=Math.sin(h.roll);
+ const P=([x,y,z])=>{const X=x*cy+z*sy,Z=z*cy-x*sy,f=5/(5-Z);return[h.x+(X*cr-y*sr)*h.r*f,h.y+(X*sr+y*cr)*h.r*f,Z]};
+ g.save();g.globalCompositeOperation='lighter';
+ const s=Math.max(1.5,h.r*.035);
+ for(const d of dots){
+  const p=P(d),nz=(d[5]*cy-d[3]*sy)/Math.hypot(d[3],d[4],d[5]);
+  g.fillStyle=`rgba(190,175,255,${.12+.75*(1-Math.abs(nz))**1.5})`;
+  g.fillRect(p[0],p[1],s,s);
+ }
+ for(const l of lines){
+  const q=l.map(P),front=q.reduce((a,p)=>a+p[2],0)/q.length>0;
+  g.beginPath();q.forEach((p,i)=>i?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]));
+  glow(front?1.5:.6,front?1:.4);
+ }
+ g.restore();
+}
+function glow(w,a=1){
+ g.strokeStyle=`rgba(150,120,255,${.25*a})`;g.lineWidth=w*3.5;g.stroke();
+ g.strokeStyle=`rgba(240,235,255,${.85*a})`;g.lineWidth=w;g.stroke();
+}
+// ---- El kemikleri ----
+function bone(a,b,w){
+ const L=Math.hypot(b.x-a.x,b.y-a.y),s=L*.08,e=L*.92;
+ g.save();g.translate(a.x,a.y);g.rotate(Math.atan2(b.y-a.y,b.x-a.x));
+ g.beginPath();g.moveTo(s,-w);
+ g.bezierCurveTo(L*.25,-w*1.1,L*.25,-w*.4,L*.5,-w*.4);
+ g.bezierCurveTo(L*.75,-w*.4,L*.75,-w,e,-w*.85);
+ g.quadraticCurveTo(e+w*.8,-w*.4,e,0);g.quadraticCurveTo(e+w*.8,w*.4,e,w*.85);
+ g.bezierCurveTo(L*.75,w,L*.75,w*.4,L*.5,w*.4);
+ g.bezierCurveTo(L*.25,w*.4,L*.25,w*1.1,s,w);
+ g.quadraticCurveTo(s-w,0,s,-w);
+ const f=g.createLinearGradient(0,-w,0,w);
+ f.addColorStop(0,'rgba(235,230,255,.85)');f.addColorStop(.5,'rgba(110,90,180,.4)');f.addColorStop(1,'rgba(235,230,255,.85)');
+ g.fillStyle=f;g.fill();glow(.8);
+ g.beginPath();g.moveTo(L*.2,0);g.lineTo(L*.8,0);glow(.5,.5);g.restore();
+}
+const mix=(a,b,t)=>({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t});
+function handBones(p){
+ const w=dist(p[0],p[9])*.11;
+ chains.forEach((ch,f)=>{
+  const base=mix(p[0],p[ch[1]],f?.22:.15);
+  bone(base,p[ch[1]],w*.9);
+  for(let i=2;i<ch.length;i++)bone(p[ch[i-1]],p[ch[i]],w*(1.15-i*.15));
+  for(const t of[.07,.16]){const q=mix(p[0],p[ch[1]],t);g.beginPath();g.ellipse(q.x,q.y,w*.6,w*.45,f,0,TAU);g.fillStyle='rgba(180,165,240,.5)';g.fill();glow(.7)}
+ });
+}
+// ---- Takip ----
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
 function map(p){
  const k=Math.max(c.width/v.videoWidth,c.height/v.videoHeight),w=v.videoWidth*k,h=v.videoHeight*k;
  return{x:(c.width-w)/2+(1-p.x)*w,y:(c.height-h)/2+p.y*h};
 }
-function path(pts,close){
- g.beginPath();pts.forEach((p,i)=>i?g.lineTo(p.x,p.y):g.moveTo(p.x,p.y));if(close)g.closePath();
+function trackHeads(res){
+ heads=res.landmarks.map((lm,i)=>{
+  const W=res.worldLandmarks[i],l=map(lm[7]),r=map(lm[8]);
+  const pair=[[7,8],[11,12]].map(([a,b])=>({m:Math.hypot(W[a].x-W[b].x,W[a].y-W[b].y),px:dist(map(lm[a]),map(lm[b]))})).sort((a,b)=>b.m-a.m)[0];
+  let yaw=Math.atan2(W[8].z-W[7].z,W[7].x-W[8].x);
+  const h={x:(l.x+r.x)/2,y:(l.y+r.y)/2,r:.085*pair.px/(pair.m||1),yaw,roll:0};
+  const ex=r.x-l.x;if(Math.abs(ex)>5)h.roll=Math.atan((r.y-l.y)/ex)*Math.abs(Math.cos(yaw));
+  const o=heads[i];
+  if(o){for(const k of['x','y','r','roll'])h[k]=o[k]+(h[k]-o[k])*.6;h.yaw=o.yaw+Math.atan2(Math.sin(yaw-o.yaw),Math.cos(yaw-o.yaw))*.5}
+  return h;
+ });
 }
-function glow(w){
- g.strokeStyle='rgba(160,130,255,.35)';g.lineWidth=w*4;g.stroke();
- g.strokeStyle='rgba(240,235,255,.9)';g.lineWidth=w;g.stroke();
-}
-function skull(f){
- const p=f.map(map),mid={x:(p[234].x+p[454].x)/2,y:(p[234].y+p[454].y)/2};
- const len=dist(p[10],p[152])||1,up={x:(p[10].x-p[152].x)/len,y:(p[10].y-p[152].y)/len};
- const head=oval.map(i=>{const q=p[i],h=(q.x-mid.x)*up.x+(q.y-mid.y)*up.y,e=h>0?h*.5:0;return{x:q.x+up.x*e,y:q.y+up.y*e}});
- path(head,true);g.fillStyle='rgba(120,100,190,.5)';g.fill();glow(2);
- for(const e of eyes){path(e.map(i=>p[i]),true);g.fillStyle='rgba(20,5,45,.75)';g.fill();glow(2)}
- path(nose.map(i=>p[i]),true);g.fillStyle='rgba(20,5,45,.75)';g.fill();glow(1.5);
- for(const l of cheeks){path(l.map(i=>p[i]));glow(1.5)}
- for(const[a,b]of teeth)a.forEach((n,i)=>{path([p[n],p[b[i]]]);g.lineCap='round';
-  g.strokeStyle='rgba(245,240,255,.85)';g.lineWidth=dist(p[61],p[291])*.09;g.stroke()});
- const top=head[0];
- path([top,...[.25,.5,.75,1].map((t,i)=>({x:top.x+(p[151].x-top.x)*t+(i%2?5:-5),y:top.y+(p[151].y-top.y)*t}))]);glow(1);
-}
-function bone(a,b,w){
- const dx=b.x-a.x,dy=b.y-a.y,L=Math.hypot(dx,dy);
- g.save();g.translate(a.x,a.y);g.rotate(Math.atan2(dy,dx));
- const s=L*.07,e=L*.93,m=L/2;
- g.beginPath();g.moveTo(s,-w);g.quadraticCurveTo(m,-w*.2,e,-w*.8);
- g.quadraticCurveTo(e+w*.6,0,e,w*.8);g.quadraticCurveTo(m,w*.2,s,w);
- g.quadraticCurveTo(s-w*.6,0,s,-w);
- g.fillStyle='rgba(190,175,255,.55)';g.fill();glow(1.2);g.restore();
-}
-function handBones(p){
- const w=dist(p[0],p[9])*.12;
- for(const ch of chains)for(let i=1;i<ch.length;i++)bone(p[ch[i-1]],p[ch[i]],w*(1.1-i*.15));
- for(let i=-1;i<=1;i++){g.beginPath();g.arc(p[0].x+i*w*1.1,p[0].y,w*.6,0,7);glow(1)}
+const inside=(p,b)=>p.x>Math.min(b.x1,b.x2)&&p.x<Math.max(b.x1,b.x2)&&p.y>Math.min(b.y1,b.y2)&&p.y<Math.max(b.y1,b.y2);
+function finish(id){
+ const b=drag[id],now=performance.now();delete drag[id];
+ if(Math.abs(b.x2-b.x1)>40&&Math.abs(b.y2-b.y1)>40){boxes.push(b);delete taps[id];return}
+ if(now-b.t>600)return;
+ const p={x:b.x1,y:b.y1},i=boxes.findLastIndex(q=>inside(p,q));
+ if(i<0)return;
+ const t=taps[id],n=t&&t.box===boxes[i]&&now-t.time<1200?t.n+1:1;
+ if(n>=3){boxes.splice(i,1);delete taps[id]}
+ else taps[id]={box:boxes[i],n,time:now,...p};
 }
 function pinch(){
  const seen={};
  hands.landmarks.forEach((h,i)=>{
   const p=h.map(map),id=hands.handedness[i][0].categoryName;seen[id]=true;
   const r=dist(p[4],p[8])/(dist(p[0],p[9])||1),x=(p[4].x+p[8].x)/2,y=(p[4].y+p[8].y)/2;
-  if(!drag[id]){if(r<.28)drag[id]={x1:x,y1:y,x2:x,y2:y}}
+  if(!drag[id]){if(r<.28)drag[id]={x1:x,y1:y,x2:x,y2:y,t:performance.now()}}
   else if(r>.45)finish(id);
   else{drag[id].x2=x;drag[id].y2=y}
  });
  for(const id in drag)if(!seen[id])finish(id);
 }
-function finish(id){
- const b=drag[id];delete drag[id];
- if(Math.abs(b.x2-b.x1)>40&&Math.abs(b.y2-b.y1)>40)boxes.push(b);
-}
 function draw(){
  g.clearRect(0,0,c.width,c.height);
  const ps=hands.landmarks.map(h=>h.map(map));
- for(const p of ps){for(const ch of chains){path(ch.map(i=>p[i]));g.strokeStyle='#3dffa0';g.lineWidth=1.5;g.stroke()}}
+ for(const p of ps)for(const ch of chains){g.beginPath();ch.forEach((n,i)=>i?g.lineTo(p[n].x,p[n].y):g.moveTo(p[n].x,p[n].y));g.strokeStyle='#3dffa0';g.lineWidth=1.5;g.stroke()}
  const all=[...boxes,...Object.values(drag)];
- if(all.length){
-  g.save();g.beginPath();
-  for(const b of all)g.rect(Math.min(b.x1,b.x2),Math.min(b.y1,b.y2),Math.abs(b.x2-b.x1),Math.abs(b.y2-b.y1));
-  g.clip();
-  g.fillStyle='rgba(40,20,90,.3)';g.fillRect(0,0,c.width,c.height);
-  faces.forEach(skull);ps.forEach(handBones);
-  g.restore();
-  g.strokeStyle='#fff';g.lineWidth=2;
-  for(const b of all)g.strokeRect(b.x1,b.y1,b.x2-b.x1,b.y2-b.y1);
- }
+ if(!all.length)return;
+ g.save();g.beginPath();
+ for(const b of all)g.rect(Math.min(b.x1,b.x2),Math.min(b.y1,b.y2),Math.abs(b.x2-b.x1),Math.abs(b.y2-b.y1));
+ g.clip();
+ g.fillStyle='rgba(30,12,70,.45)';g.fillRect(0,0,c.width,c.height);
+ heads.forEach(skull);ps.forEach(handBones);
+ g.restore();
+ g.strokeStyle='#fff';g.lineWidth=2;
+ for(const b of all)g.strokeRect(b.x1,b.y1,b.x2-b.x1,b.y2-b.y1);
+ g.fillStyle='#ffd400';g.font='bold 22px sans-serif';
+ for(const t of Object.values(taps))if(performance.now()-t.time<1200&&boxes.includes(t.box))g.fillText(t.n+'/3',t.x,t.y-20);
 }
 function loop(t){
  if(c.width!==innerWidth||c.height!==innerHeight){c.width=innerWidth;c.height=innerHeight}
  if(v.readyState>1&&t-last>40){
   last=t;
-  if(turn++%2)faces=faceModel.detectForVideo(v,performance.now()).faceLandmarks;
+  if(turn++%2)trackHeads(poseModel.detectForVideo(v,performance.now()));
   else{hands=handModel.detectForVideo(v,performance.now());pinch()}
   draw();
  }
@@ -116,11 +172,11 @@ $('start').onclick=async()=>{
  const b=$('start');b.textContent='Yükleniyor…';b.disabled=true;
  try{
   const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
-  const{FilesetResolver,HandLandmarker,FaceLandmarker}=await import(base+'/vision_bundle.mjs');
+  const{FilesetResolver,HandLandmarker,PoseLandmarker}=await import(base+'/vision_bundle.mjs');
   const files=await FilesetResolver.forVisionTasks(base+'/wasm');
-  const url=n=>`https://storage.googleapis.com/mediapipe-models/${n}/${n}/float16/1/${n}.task`;
-  handModel=await HandLandmarker.createFromOptions(files,{baseOptions:{modelAssetPath:url('hand_landmarker'),delegate:'GPU'},runningMode:'VIDEO',numHands:2});
-  faceModel=await FaceLandmarker.createFromOptions(files,{baseOptions:{modelAssetPath:url('face_landmarker'),delegate:'GPU'},runningMode:'VIDEO',numFaces:2});
+  const url=(d,n)=>`https://storage.googleapis.com/mediapipe-models/${d}/${n}/float16/1/${n}.task`;
+  handModel=await HandLandmarker.createFromOptions(files,{baseOptions:{modelAssetPath:url('hand_landmarker','hand_landmarker'),delegate:'GPU'},runningMode:'VIDEO',numHands:2});
+  poseModel=await PoseLandmarker.createFromOptions(files,{baseOptions:{modelAssetPath:url('pose_landmarker','pose_landmarker_lite'),delegate:'GPU'},runningMode:'VIDEO',numPoses:2});
   v.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:640},height:{ideal:480}}});
   await v.play();b.remove();requestAnimationFrame(loop);
  }catch(e){b.disabled=false;b.textContent='Tekrar dene';$('info').textContent='Hata: '+e.message}
